@@ -1,0 +1,197 @@
+<script>
+/* ============================================================
+ *  HALAMAN KHUSUS APLIKASI (contoh: INVENTARIS)
+ *  Daftarkan halaman: App.halaman.<kunci MENU> = async (v) => { ... }
+ *  Kustomisasi kartu MODUL: App.kartuInfo.<modul> = (row, refs) => html
+ *  Halaman MODUL (barang, kategori) sudah otomatis dari JsInti.
+ * ============================================================ */
+(function () {
+'use strict';
+const { S, $, $$, esc, angka, uang, tgl, hariIni, geserHari, ic, call, toast, openModal, konfirm, busy, nav, kartu, refMap, formModul, unduhCsv, isAdmin, Media, heroTeks, heroArt, pasangHero } = App;
+
+const JENIS = { masuk: ['Barang masuk', 'b-ok'], keluar: ['Barang keluar', 'b-bad'], penyesuaian: ['Penyesuaian', 'b-warn'], awal: ['Stok awal', 'b-pri'] };
+const badgeJenis = j => `<span class="badge ${(JENIS[j] || [j, 'b-mute'])[1]}">${esc((JENIS[j] || [j])[0])}</span>`;
+const stokMin = b => b.stok_min === '' || b.stok_min == null ? Number(S.cfg.stok_min_bawaan) || 0 : Number(b.stok_min);
+
+/* baris ke-3 kartu barang: status stok */
+App.kartuInfo.barang = b => {
+  const s = Number(b.stok) || 0, kls = s <= 0 ? 'no' : s <= stokMin(b) ? 'warn' : 'ok';
+  return `<div class="stock ${kls}">${s <= 0 ? 'Stok habis' : angka(s) + ' ' + esc(b.satuan || '') + (kls === 'warn' ? ' · menipis' : '')}</div>`;
+};
+
+/* grafik batang dua seri */
+function grafik(data, a, b, la, lb) {
+  const mx = Math.max(1, ...data.map(d => Math.max(d[a], d[b])));
+  return `<div class="legend"><span><i style="background:var(--pri-d)"></i>${esc(la)}</span><span><i style="background:var(--pri-l);border:1px solid var(--pri)"></i>${esc(lb)}</span></div>
+    <div class="chart" role="img" aria-label="Grafik ${esc(la)} dan ${esc(lb)}">${data.map((d, i) => `<div class="col" title="${tgl(d.tgl || d.tanggal)}: ${esc(la)} ${d[a]}, ${esc(lb)} ${d[b]}"><div class="bars"><div class="bar a" style="height:${Math.round(d[a] / mx * 128)}px"></div><div class="bar b" style="height:${Math.round(d[b] / mx * 128)}px"></div></div><div class="lbl">${i % 2 && data.length > 10 ? '' : String(d.tgl || d.tanggal).slice(8)}</div></div>`).join('')}</div>`;
+}
+
+/* ilustrasi beranda bawaan — mengikuti warna tema */
+const HERO_SVG = `<svg viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Ilustrasi rak gudang"><rect width="640" height="400" style="fill:var(--pri-l)"/><circle cx="540" cy="78" r="40" style="fill:var(--pri-ll)"/><rect y="318" width="640" height="82" style="fill:var(--pri)" opacity=".35"/>
+<g style="stroke:var(--pri-dd)" stroke-width="6" stroke-linecap="round"><path d="M110 330V120M530 330V120"/><path d="M110 170h420M110 250h420M110 326h420"/></g>
+<g><rect x="132" y="118" width="70" height="52" rx="6" style="fill:var(--pri-d)"/><rect x="212" y="132" width="56" height="38" rx="6" style="fill:var(--pri)"/><rect x="380" y="110" width="84" height="60" rx="6" style="fill:var(--pri-d)" opacity=".8"/><rect x="474" y="136" width="40" height="34" rx="6" style="fill:var(--pri)"/>
+<rect x="140" y="204" width="90" height="46" rx="6" style="fill:var(--pri)"/><rect x="246" y="192" width="64" height="58" rx="6" style="fill:var(--pri-d)"/><rect x="420" y="206" width="94" height="44" rx="6" style="fill:var(--pri-d)" opacity=".75"/>
+<rect x="150" y="282" width="60" height="44" rx="6" style="fill:var(--pri-d)"/><rect x="300" y="270" width="110" height="56" rx="6" style="fill:var(--pri)"/><rect x="440" y="288" width="58" height="38" rx="6" style="fill:var(--pri-d)" opacity=".85"/></g>
+<g fill="#fff" opacity=".55"><rect x="152" y="134" width="30" height="6" rx="3"/><rect x="400" y="128" width="40" height="6" rx="3"/><rect x="262" y="210" width="30" height="6" rx="3"/><rect x="320" y="288" width="50" height="6" rx="3"/></g></svg>`;
+
+/* ============================================================
+ * BERANDA
+ * ============================================================ */
+App.halaman.beranda = async v => {
+  const d = await call('dashboard'), st = d.stats, H = heroTeks();   // judul/teks/gambar sampul bisa diubah admin
+  v.innerHTML = `<section class="hero"><div><h1>${esc(H.judul)}</h1><p class="lead">${esc(H.lead)}</p>
+    <div class="cta"><button class="btn btn-primary" id="nm" type="button">${ic('swap')} Catat Mutasi</button><a class="btn btn-ghost" href="#/barang" data-go="barang">Lihat Barang</a></div>
+    <div class="stats"><div><b>${angka(st.barang)}</b><span>Jenis Barang</span></div><div><b>${angka(st.unit)}</b><span>Total Unit</span></div><div><b>${angka(st.menipis)}</b><span>Stok Menipis</span></div></div></div>
+    <div class="art">${heroArt(HERO_SVG)}</div></section>
+    <section class="sec"><div class="sec-h"><div><h3>Paling Sering Keluar</h3><p>30 hari terakhir</p></div><div class="arrows"><button id="pl" type="button" aria-label="Geser kiri">${ic('l', 14)}</button><button id="pr" type="button" aria-label="Geser kanan">${ic('r', 14)}</button></div></div>
+    ${d.unggulan.length ? `<div class="carousel" id="car">${d.unggulan.map(b => kartu('barang', Object.assign({}, b, { id_kategori: 'k' }), { kategori: { k: b.kategori } })).join('')}</div>` : '<div class="empty">Belum ada barang. Tambahkan di menu Barang.</div>'}</section>
+    <section class="sec"><div class="cards4">
+      <div class="card kpi"><small>Nilai stok</small><b>${uang(st.nilai)}</b></div>
+      <div class="card kpi"><small>Masuk bulan ini</small><b>${angka(st.masuk_bulan)} <span class="muted">unit</span></b></div>
+      <div class="card kpi"><small>Keluar bulan ini</small><b>${angka(st.keluar_bulan)} <span class="muted">unit</span></b></div>
+      <div class="card kpi ${st.habis ? 'warn' : ''}"><small>Stok habis</small><b>${angka(st.habis)} <span class="muted">barang</span></b></div></div></section>
+    <section class="sec"><div class="two">
+      <div class="card"><h4>Arus barang 14 hari</h4>${grafik(d.tren, 'masuk', 'keluar', 'Masuk', 'Keluar')}</div>
+      <div class="card"><h4>Perlu perhatian · Stok menipis (${st.menipis})</h4>${d.menipis.length ? `<div class="list">${d.menipis.map(b => `<div class="li"><div><b>${esc(b.nama)}</b><small>${esc(b.kategori)} · minimum ${angka(b.stok_min)}</small></div><div class="money ${b.stok <= 0 ? 'bad' : ''}">${angka(b.stok)} ${esc(b.satuan)}</div></div>`).join('')}</div>` : '<div class="empty">Semua stok aman. 🎉</div>'}</div></div></section>
+    <section class="sec" style="padding-bottom:48px"><div class="card"><h4>Mutasi terbaru</h4>${d.terbaru.length ? `<div class="list">${d.terbaru.map(t => `<div class="li"><div><b>${esc(t.id_mutasi)} · ${esc(t.pihak || (JENIS[t.jenis] || [t.jenis])[0])}</b><small>${tgl(t.tanggal)} · ${esc(t.barang.join(', '))}</small></div><div style="text-align:right">${badgeJenis(t.jenis)}<small>${angka(t.total_item)} unit</small></div></div>`).join('')}</div>` : '<div class="empty">Belum ada mutasi.</div>'}</div></section>`;
+  pasangHero(v);   // tombol "Ubah sampul" untuk admin
+  $('#nm', v).onclick = () => pilihJenis(() => nav('beranda'));
+  $('[data-go]', v).onclick = e => { e.preventDefault(); nav('barang'); };
+  const car = $('#car', v);
+  if (car) {
+    $('#pl', v).onclick = () => car.scrollBy({ left: -340, behavior: 'smooth' });
+    $('#pr', v).onclick = () => car.scrollBy({ left: 340, behavior: 'smooth' });
+    $$('.icard', car).forEach(c => c.onclick = () => nav('barang'));
+  }
+};
+
+function pilihJenis(after) {
+  const m = openModal({ title: 'Catat mutasi', html: `<div class="stack">
+    ${['masuk', 'keluar', 'penyesuaian'].map(j => `<button class="opt" type="button" data-j="${j}" style="text-align:left;width:100%"><div><b>${esc(JENIS[j][0])}</b><span>${{ masuk: 'Pembelian / penerimaan barang — stok bertambah.', keluar: 'Pemakaian / penjualan / pengiriman — stok berkurang.', penyesuaian: 'Stok opname: isi jumlah hasil hitung fisik, selisih dicatat otomatis.' }[j]}</span></div></button>`).join('')}</div>` });
+  m.$$('[data-j]').forEach(b => b.onclick = () => { m.close(); formMutasi(b.dataset.j, after); });
+}
+
+/* ============================================================
+ * MUTASI STOK (transaksi header + detail)
+ * ============================================================ */
+App.halaman.mutasi = async v => {
+  let dari = geserHari(hariIni(), -30), sampai = hariIni(), jenis = 'semua', q = '';
+  let data = await call('mutasi_list', { dari, sampai });
+  v.innerHTML = `<div class="page"><div class="head"><div><h2 class="t">Mutasi Stok</h2><p class="sub">Riwayat barang masuk, keluar, dan penyesuaian.</p></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" data-nj="masuk" type="button">${ic('plus')} Barang Masuk</button><button class="btn btn-line" data-nj="keluar" type="button">Barang Keluar</button><button class="btn btn-line" data-nj="penyesuaian" type="button">Stok Opname</button></div></div>
+    <div class="bar"><div class="chips" id="ch"></div><input type="date" id="d1" value="${dari}" aria-label="Dari tanggal"><input type="date" id="d2" value="${sampai}" aria-label="Sampai tanggal"><input type="search" id="q" placeholder="Cari ID, pihak, barang…" aria-label="Cari mutasi"></div><div id="tb"></div></div>`;
+  const draw = () => {
+    const cnt = k => k === 'semua' ? data.length : data.filter(m => m.jenis === k).length;
+    $('#ch', v).innerHTML = ['semua', 'masuk', 'keluar', 'penyesuaian', 'awal'].map(k => `<button class="chip ${k === jenis ? 'on' : ''}" data-f="${k}" type="button">${k === 'semua' ? 'Semua' : JENIS[k][0]} (${cnt(k)})</button>`).join('');
+    $$('#ch .chip', v).forEach(c => c.onclick = () => { jenis = c.dataset.f; draw(); });
+    const t = q.toLowerCase();
+    const L = data.filter(m => (jenis === 'semua' || m.jenis === jenis) && (!t || [m.id_mutasi, m.pihak, m.catatan, m.items.map(i => i.nama).join(' ')].join(' ').toLowerCase().includes(t)));
+    $('#tb', v).innerHTML = L.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>ID</th><th>Tanggal</th><th>Jenis</th><th>Pihak</th><th>Barang</th><th class="num">Unit</th><th class="num">Nilai</th><th></th></tr></thead><tbody>${L.map(m => `<tr style="${m.status === 'batal' ? 'opacity:.55' : ''}"><td>${esc(m.id_mutasi)}${m.status === 'batal' ? '<small>dibatalkan</small>' : ''}</td><td style="white-space:nowrap">${tgl(m.tanggal)}</td><td>${badgeJenis(m.jenis)}</td><td>${esc(m.pihak || '—')}<small>${esc(m.petugas)}</small></td><td>${m.items.map(i => `<div>${esc(i.nama)} <span class="muted">${i.jumlah > 0 ? '+' : ''}${angka(i.jumlah)}</span></div>`).join('')}</td><td class="num">${angka(m.total_item)}</td><td class="num money">${m.total_nilai ? uang(m.total_nilai) : '—'}</td><td class="act"><button class="btn btn-line btn-sm" data-id="${esc(m.id_mutasi)}" type="button">Detail</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Tidak ada mutasi pada periode ini.</div>';
+    $$('#tb [data-id]', v).forEach(b => b.onclick = () => detailMutasi(data.find(m => m.id_mutasi === b.dataset.id), reload));
+  };
+  const reload = async () => { data = await call('mutasi_list', { dari, sampai }); draw(); };
+  $('#q', v).oninput = e => { q = e.target.value; draw(); };
+  $('#d1', v).onchange = e => { dari = e.target.value; reload().catch(er => toast(er.message, 'err')); };
+  $('#d2', v).onchange = e => { sampai = e.target.value; reload().catch(er => toast(er.message, 'err')); };
+  $$('[data-nj]', v).forEach(b => b.onclick = () => formMutasi(b.dataset.nj, reload));
+  draw();
+};
+
+function detailMutasi(mt, after) {
+  const m = openModal({ title: `${mt.id_mutasi} · ${(JENIS[mt.jenis] || [mt.jenis])[0]}`, wide: true, html: `
+    <div class="kv"><div><small>Tanggal</small><b>${tgl(mt.tanggal)}</b></div><div><small>Status</small>${mt.status === 'batal' ? '<span class="badge b-mute">Dibatalkan</span>' : '<span class="badge b-ok">Aktif</span>'}</div>
+    <div><small>Pihak</small><b>${esc(mt.pihak || '—')}</b></div><div><small>Petugas</small><b>${esc(mt.petugas)}</b></div>${mt.catatan ? `<div style="grid-column:1/-1"><small>Catatan</small>${esc(mt.catatan)}</div>` : ''}</div>
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>Barang</th><th class="num">Perubahan</th><th class="num">Stok</th><th class="num">Harga</th></tr></thead><tbody>${mt.items.map(i => `<tr><td><b>${esc(i.nama)}</b><small>${esc(i.id_barang)}</small></td><td class="num">${i.jumlah > 0 ? '+' : ''}${angka(i.jumlah)} ${esc(i.satuan)}</td><td class="num">${angka(i.stok_sebelum)} → <b>${angka(i.stok_sesudah)}</b></td><td class="num">${uang(i.harga)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>Total</td><td class="num">${angka(mt.total_item)} unit</td><td></td><td class="num">${uang(mt.total_nilai)}</td></tr></tfoot></table></div>
+    <div class="mfoot"><button type="button" class="btn btn-ghost" data-x>Tutup</button><span class="sp"></span>${isAdmin() && mt.status !== 'batal' && mt.jenis !== 'awal' ? '<button type="button" class="btn btn-danger" id="bt">Batalkan mutasi</button>' : ''}</div>` });
+  if (m.$('#bt')) m.$('#bt').onclick = async () => {
+    if (!await konfirm(`Batalkan ${mt.id_mutasi}? Stok setiap barang dikembalikan seperti sebelum mutasi ini.`, 'Batalkan')) return;
+    try { await call('mutasi_batal', { id_mutasi: mt.id_mutasi }); m.close(); toast('Mutasi dibatalkan, stok dikembalikan.', 'ok'); after(); } catch (er) { toast(er.message, 'err'); }
+  };
+}
+
+async function formMutasi(jenis, after) {
+  let res;
+  try { res = await call('data_list', { modul: 'barang' }); } catch (e) { return toast(e.message, 'err'); }
+  const refs = refMap(res), barang = res.rows.filter(b => b.status !== 'nonaktif');
+  const opname = jenis === 'penyesuaian', masuk = jenis === 'masuk';
+  const sel = [];   // {id_barang, jumlah, harga}
+  const m = openModal({ title: (JENIS[jenis] || [jenis])[0], wide: true, html: `<form id="f" class="stack">
+    <div class="form2"><label class="field"><span>Tanggal</span><input type="date" id="tg" value="${hariIni()}" max="${hariIni()}" required></label>
+    <label class="field"><span>${masuk ? 'Pemasok / sumber' : opname ? 'Keterangan opname' : 'Penerima / tujuan'} <em>(opsional)</em></span><input id="ph" maxlength="80" placeholder="${masuk ? 'mis. CV Maju Jaya' : opname ? 'mis. Opname akhir bulan' : 'mis. Divisi Keuangan'}"></label></div>
+    <div class="field"><span>Barang</span><input id="pb" type="search" placeholder="Cari nama, kode, atau lokasi barang…" autocomplete="off"><div class="pick" id="pk" hidden></div>
+      <div class="lines" id="ln"></div></div>
+    <label class="field"><span>Catatan <em>(opsional)</em></span><input id="ct" maxlength="300"></label>
+    <div class="sumline"><span>${opname ? 'Total selisih' : 'Total'}</span><b id="tot"></b></div>
+    <div class="mfoot"><span class="sp"></span><button type="button" class="btn btn-ghost" data-x>Batal</button><button class="btn btn-primary">Simpan</button></div></form>` });
+  const B = id => barang.find(b => b.id_barang === id);
+  const hitung = () => {
+    let unit = 0, nilai = 0;
+    sel.forEach(x => { const b = B(x.id_barang), j = Number(x.jumlah) || 0, d = opname ? j - (Number(b.stok) || 0) : j; unit += opname ? d : j; nilai += Math.abs(d) * (x.harga === '' ? Number(b.harga) || 0 : Number(x.harga) || 0); });
+    m.$('#tot').textContent = `${opname && unit > 0 ? '+' : ''}${angka(unit)} unit · ${uang(nilai)}`;
+  };
+  const drawLines = () => {
+    m.$('#ln').innerHTML = sel.length ? sel.map((x, i) => {
+      const b = B(x.id_barang);
+      return `<div class="line"><div><b>${esc(b.nama)}</b><small class="muted" style="display:block">${esc(refs.kategori && refs.kategori[b.id_kategori] || '')} · stok ${angka(b.stok)} ${esc(b.satuan)}</small></div>
+        <input type="number" min="0" step="any" value="${esc(x.jumlah)}" data-j="${i}" aria-label="${opname ? 'Stok fisik' : 'Jumlah'} ${esc(b.nama)}" placeholder="${opname ? 'Stok fisik' : 'Jumlah'}">
+        <input class="hrg" type="number" min="0" step="1" value="${esc(x.harga)}" data-h="${i}" aria-label="Harga ${esc(b.nama)}" placeholder="${esc(uang(b.harga))}" ${masuk ? '' : 'readonly tabindex="-1"'}>
+        <button type="button" class="rm" data-rm="${i}" aria-label="Hapus ${esc(b.nama)}">×</button></div>`;
+    }).join('') : `<div class="empty" style="padding:10px">Belum ada barang dipilih.</div>`;
+    m.$$('[data-j]').forEach(el => el.oninput = () => { sel[+el.dataset.j].jumlah = el.value; hitung(); });
+    m.$$('[data-h]').forEach(el => el.oninput = () => { sel[+el.dataset.h].harga = el.value; hitung(); });
+    m.$$('[data-rm]').forEach(el => el.onclick = () => { sel.splice(+el.dataset.rm, 1); drawLines(); });
+    hitung();
+  };
+  const drawPick = () => {
+    const t = m.$('#pb').value.toLowerCase().trim(), box = m.$('#pk');
+    const L = barang.filter(b => !sel.some(x => x.id_barang === b.id_barang) && (!t || [b.nama, b.kode, b.lokasi, b.id_barang].join(' ').toLowerCase().includes(t))).slice(0, 8);
+    box.hidden = !t && document.activeElement !== m.$('#pb');
+    box.innerHTML = L.length ? L.map(b => `<button type="button" data-id="${esc(b.id_barang)}"><span><b>${esc(b.nama)}</b> <span class="muted">· ${esc(b.kode || b.id_barang)}</span></span><span class="badge ${Number(b.stok) > 0 ? 'b-ok' : 'b-bad'}">stok ${angka(b.stok)}</span></button>`).join('') : '<div class="empty">Tidak ada barang yang cocok.</div>';
+    $$('button', box).forEach(x => x.onmousedown = e => { e.preventDefault(); const b = B(x.dataset.id); sel.push({ id_barang: b.id_barang, jumlah: opname ? (Number(b.stok) || 0) : 1, harga: '' }); m.$('#pb').value = ''; drawLines(); drawPick(); const inp = m.$(`[data-j="${sel.length - 1}"]`); if (inp) inp.select(); });
+  };
+  m.$('#pb').oninput = drawPick; m.$('#pb').onfocus = drawPick; m.$('#pb').onblur = () => { m.$('#pk').hidden = true; };
+  drawLines();
+  m.$('#f').onsubmit = async e => {
+    e.preventDefault();
+    if (!sel.length) return toast('Tambahkan minimal satu barang.', 'err');
+    try {
+      const r = await busy($('.btn-primary', m.el), () => call('mutasi_baru', { jenis, tanggal: m.$('#tg').value, pihak: m.$('#ph').value, catatan: m.$('#ct').value, items: sel }));
+      m.close(); toast(`${r.id_mutasi} tersimpan (${r.jumlah} barang).`, 'ok'); after && after();
+    } catch (er) { toast(er.message, 'err'); }
+  };
+}
+
+/* ============================================================
+ * LAPORAN
+ * ============================================================ */
+App.halaman.laporan = async v => {
+  const awal = hariIni().slice(0, 8) + '01';
+  v.innerHTML = `<div class="page"><div class="head"><div><h2 class="t">Laporan</h2><p class="sub">Rekap mutasi per barang dalam periode.</p></div>
+    <div style="display:flex;gap:8px"><button class="btn btn-line" id="csv" type="button">${ic('download')} CSV</button><button class="btn btn-line" id="prt" type="button">${ic('print')} Cetak</button></div></div>
+    <div class="bar"><input type="date" id="d1" value="${awal}" aria-label="Dari tanggal"><input type="date" id="d2" value="${hariIni()}" aria-label="Sampai tanggal">
+    <label class="check"><input type="checkbox" id="sm"> Tampilkan semua barang</label><button class="btn btn-primary btn-sm" id="go" type="button">Tampilkan</button></div><div id="isi"></div></div>`;
+  let d = null;
+  const muat = async () => {
+    $('#isi', v).innerHTML = '<div class="boot"><div class="spin"></div></div>';
+    try { d = await call('laporan', { dari: $('#d1', v).value, sampai: $('#d2', v).value, semua: $('#sm', v).checked }); }
+    catch (e) { $('#isi', v).innerHTML = `<div class="alert">${esc(e.message)}</div>`; return; }
+    const T = d.total;
+    $('#isi', v).innerHTML = `<p class="sub" style="margin-bottom:14px">Periode <b>${tgl(d.dari)}</b> s.d. <b>${tgl(d.sampai)}</b></p>
+      <div class="cards4" style="margin-bottom:16px"><div class="card kpi"><small>Transaksi</small><b>${angka(T.transaksi)}</b></div><div class="card kpi"><small>Unit masuk</small><b>${angka(T.masuk)}</b></div><div class="card kpi"><small>Unit keluar</small><b>${angka(T.keluar)}</b></div><div class="card kpi"><small>Nilai keluar</small><b>${uang(T.nilai_keluar)}</b></div></div>
+      ${d.harian.length > 1 ? `<div class="card" style="margin-bottom:16px"><h4>Harian</h4>${grafik(d.harian, 'masuk', 'keluar', 'Masuk', 'Keluar')}</div>` : ''}
+      ${d.rows.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Barang</th><th>Kategori</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Penyesuaian</th><th class="num">Nilai keluar</th><th class="num">Stok kini</th></tr></thead><tbody>${d.rows.map(r => `<tr><td><b>${esc(r.nama)}</b><small>${esc(r.kode || r.id_barang)}</small></td><td>${esc(r.kategori || '—')}</td><td class="num">${angka(r.masuk)}</td><td class="num">${angka(r.keluar)}</td><td class="num">${r.penyesuaian > 0 ? '+' : ''}${angka(r.penyesuaian)}</td><td class="num">${uang(r.nilai_keluar)}</td><td class="num"><b>${angka(r.stok_sekarang)}</b> ${esc(r.satuan)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="2">Total</td><td class="num">${angka(T.masuk)}</td><td class="num">${angka(T.keluar)}</td><td></td><td class="num">${uang(T.nilai_keluar)}</td><td></td></tr></tfoot></table></div>` : '<div class="empty">Tidak ada mutasi pada periode ini.</div>'}`;
+  };
+  $('#go', v).onclick = muat;
+  $('#prt', v).onclick = () => window.print();
+  $('#csv', v).onclick = () => {
+    if (!d) return;
+    unduhCsv(`Laporan ${S.brand.nama} ${d.dari} sd ${d.sampai}`, [['ID', 'Kode', 'Barang', 'Kategori', 'Satuan', 'Masuk', 'Keluar', 'Penyesuaian', 'Nilai masuk', 'Nilai keluar', 'Stok kini']]
+      .concat(d.rows.map(r => [r.id_barang, r.kode, r.nama, r.kategori, r.satuan, r.masuk, r.keluar, r.penyesuaian, r.nilai_masuk, r.nilai_keluar, r.stok_sekarang])));
+  };
+  await muat();
+};
+
+})();
+</script>
